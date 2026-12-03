@@ -408,7 +408,8 @@ public partial class MainWindow : Window
         ShowViberStatus("Pokrećem Viber…",
             "ChatZ pokreće instalirani Viber Desktop i ugrađuje njegov prozor ovde.", retry: false, browse: false);
 
-        if (!ViberLocator.IsRunning())
+        bool running = ViberLocator.IsRunning();
+        if (!running || !IsOurViber())
         {
             string? exe = ViberLocator.FindExe(_settings.ViberPath);
             if (exe == null)
@@ -417,9 +418,18 @@ public partial class MainWindow : Window
                     "Instaliraj Viber za Windows ili pokaži gde se nalazi Viber.exe.", retry: true, browse: true);
                 return;
             }
+            if (running)
+            {
+                // Viber pokrenut sa Windowsom ili posle update-a nema naša podešavanja crtanja
+                // i u ChatZ-u bi bio zamrznut — ugasi ga i pokreni ponovo kako treba.
+                ViberLog.Write("Viber nije pokrenut iz ChatZ-a — restartujem ga sa D3D11 bez flip-a");
+                ShowViberStatus("Pokrećem Viber ponovo…",
+                    "Viber se restartuje da bi u ChatZ-u radio bez zamrzavanja.", retry: false, browse: false);
+                ViberLocator.Kill();
+            }
             try
             {
-                Process.Start(new ProcessStartInfo(exe) { UseShellExecute = true });
+                LaunchViber(exe);
             }
             catch (Exception ex)
             {
@@ -430,6 +440,44 @@ public partial class MainWindow : Window
 
         _viberPollTries = 0;
         _viberPoll.Start();
+    }
+
+    /// <summary>
+    /// Novi Viber (Qt 6) crta preko DirectX „flip“ lanca, koji se u prozoru ugrađenom u drugi
+    /// program ne osvežava — Viber prima klikove, a slika stoji (osveži se samo pri promeni veličine).
+    /// Zato ga ChatZ pokreće sa D3D11 bez flip modela.
+    /// </summary>
+    private void LaunchViber(string exe)
+    {
+        var psi = new ProcessStartInfo(exe)
+        {
+            UseShellExecute = false,
+            WorkingDirectory = Path.GetDirectoryName(exe) ?? "",
+        };
+        psi.Environment["QSG_RHI_BACKEND"] = "d3d11";
+        psi.Environment["QT_D3D_NO_FLIP"] = "1";
+
+        var p = Process.Start(psi) ?? throw new InvalidOperationException("Viber.exe se nije pokrenuo.");
+        _settings.ViberPid = p.Id;
+        try { _settings.ViberStartTicks = p.StartTime.Ticks; } catch { _settings.ViberStartTicks = 0; }
+        _settings.Save();
+        ViberLog.Write($"Viber pokrenut iz ChatZ-a (PID {p.Id})");
+    }
+
+    /// <summary>Da li je trenutni Viber onaj koji je ChatZ pokrenuo (sa ispravnim načinom crtanja).</summary>
+    private bool IsOurViber()
+    {
+        foreach (var p in Process.GetProcessesByName("Viber"))
+        {
+            try
+            {
+                if (p.Id == _settings.ViberPid &&
+                    (_settings.ViberStartTicks == 0 || p.StartTime.Ticks == _settings.ViberStartTicks))
+                    return true;
+            }
+            catch { }
+        }
+        return false;
     }
 
     private void ViberPoll_Tick(object? sender, EventArgs e)
@@ -523,9 +571,9 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
-    /// Kad se Viber prikaže: ako je bio sakriven duže od minuta, ili je u međuvremenu bilo
-    /// buđenje računara / otključavanje Windowsa / promena ekrana, Viber se potpuno otkači
-    /// i ponovo ugradi (kao F5). Inače se samo natera da se ponovo iscrta.
+    /// Kad se Viber prikaže: ako je u međuvremenu bilo buđenje računara / otključavanje
+    /// Windowsa / promena ekrana, Viber se potpuno otkači i ponovo ugradi (kao F5).
+    /// Inače se samo natera da se ponovo iscrta.
     /// </summary>
     private void RefreshViberSoon()
     {
@@ -533,7 +581,7 @@ public partial class MainWindow : Window
         Dispatcher.InvokeAsync(() =>
         {
             if (_active != Viber || _locked || _viberHungShown || !_viberWasAttached) return;
-            if (_viberNeedsReembed || DateTime.Now - _viberEmbeddedAt > TimeSpan.FromMinutes(1))
+            if (_viberNeedsReembed)
                 ReembedViber();
             else
                 ViberHostControl.Refresh();
@@ -544,7 +592,7 @@ public partial class MainWindow : Window
     private void ReembedViber()
     {
         IntPtr hwnd = ViberLocator.FindMainWindow();
-        if (hwnd == IntPtr.Zero) { StartViber(); return; }
+        if (hwnd == IntPtr.Zero || !IsOurViber()) { StartViber(); return; }
 
         ViberHostControl.Detach();
         if (ViberHostControl.Attach(hwnd))
