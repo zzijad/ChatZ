@@ -21,12 +21,27 @@ public class ViberHost : HwndHost
 
     public IntPtr ViberWindow => _viber;
 
+    public ViberHost()
+    {
+        IsVisibleChanged += (_, _) => SyncVisibility();
+    }
+
     protected override HandleRef BuildWindowCore(HandleRef hwndParent)
     {
+        // BEZ WS_VISIBLE: kontejner se prikazuje samo kad je kontrola stvarno vidljiva.
+        // Ranije je bio vidljiv od starta, pa je Viber prekrivao PIN ekran pri pokretanju.
         _container = Native.CreateWindowEx(0, "static", "",
-            (int)(Native.WS_CHILD | Native.WS_VISIBLE | Native.WS_CLIPCHILDREN),
+            (int)(Native.WS_CHILD | Native.WS_CLIPCHILDREN),
             0, 0, 100, 100, hwndParent.Handle, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
+        SyncVisibility();
         return new HandleRef(this, _container);
+    }
+
+    private void SyncVisibility()
+    {
+        if (_container == IntPtr.Zero) return;
+        Native.ShowWindow(_container, IsVisible ? Native.SW_SHOWNA : Native.SW_HIDE);
+        if (IsVisible) ResizeViber();
     }
 
     protected override void DestroyWindowCore(HandleRef hwnd)
@@ -92,6 +107,7 @@ public class ViberHost : HwndHost
     protected override void OnWindowPositionChanged(Rect rcBoundingBox)
     {
         base.OnWindowPositionChanged(rcBoundingBox);
+        if (!IsVisible && _container != IntPtr.Zero) Native.ShowWindow(_container, Native.SW_HIDE);
         ResizeViber();
     }
 
