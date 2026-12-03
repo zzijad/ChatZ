@@ -42,6 +42,9 @@ public partial class MainWindow : Window
     private int _viberPollTries;
     private int _viberHungTicks;
     private bool _viberHungShown;
+    private int _viberWatchCount;
+    private bool _viberNeedsReembed;
+    private DateTime _viberEmbeddedAt = DateTime.MinValue;
 
     private bool _locked;
     private int _failedAttempts;
@@ -64,6 +67,9 @@ public partial class MainWindow : Window
         RefreshThemeMenu();
         SourceInitialized += (_, _) => Theme.ApplyTitleBar(this);
         Microsoft.Win32.SystemEvents.UserPreferenceChanged += SystemEvents_UserPreferenceChanged;
+        Microsoft.Win32.SystemEvents.PowerModeChanged += SystemEvents_PowerModeChanged;
+        Microsoft.Win32.SystemEvents.SessionSwitch += SystemEvents_SessionSwitch;
+        Microsoft.Win32.SystemEvents.DisplaySettingsChanged += SystemEvents_DisplaySettingsChanged;
 
         RefreshAutostartUi();
         RefreshPinUi();
@@ -72,6 +78,7 @@ public partial class MainWindow : Window
 
         Loaded += MainWindow_Loaded;
         IsVisibleChanged += (_, _) => { UpdateMemoryTargets(); RefreshViberSoon(); };
+        Activated += (_, _) => RefreshViberSoon();
         StateChanged += (_, _) => { UpdateMemoryTargets(); RefreshViberSoon(); };
     }
 
@@ -329,7 +336,7 @@ public partial class MainWindow : Window
     {
         if (_active == WhatsApp) WebWhatsApp.CoreWebView2?.Reload();
         else if (_active == Telegram) WebTelegram.CoreWebView2?.Reload();
-        else StartViber();
+        else { ViberLog.Write("Korisnik: F5 na Viberu"); StartViber(); }
     }
 
     // ===================== Nepročitane poruke =====================
@@ -434,6 +441,9 @@ public partial class MainWindow : Window
         {
             _viberPoll.Stop();
             _viberWasAttached = true;
+            _viberEmbeddedAt = DateTime.Now;
+            _viberNeedsReembed = false;
+            ViberLog.Write($"Viber ugrađen (0x{hwnd.ToInt64():X})");
             ViberPlaceholder.Visibility = Visibility.Collapsed;
             ViberHostControl.Visibility = Visibility.Visible;
             return;
@@ -452,6 +462,7 @@ public partial class MainWindow : Window
     {
         if (_viberWasAttached && !ViberHostControl.IsAttached)
         {
+            ViberLog.Write("Viber prozor nestao (ugašen ili restartovan)");
             _viberWasAttached = false;
             _viberHungTicks = 0;
             _viberHungShown = false;
@@ -466,8 +477,22 @@ public partial class MainWindow : Window
         // Viber se sam izvukao iz ChatZ-a (npr. klik na njegovu tray ikonicu) — vrati ga nazad.
         if (!ViberHostControl.IsInContainer)
         {
+            ViberLog.Write("Viber se izvukao iz ChatZ-a — vraćam ga");
             ViberHostControl.Refresh();
             return;
+        }
+
+        // Svakih ~10 s: da li je Viber napravio NOV glavni prozor? Stari tada ostaje
+        // ugrađen, a pravi interfejs je u novom (skrivenom) — izgleda kao zamrznut.
+        if (++_viberWatchCount % 5 == 0 && !_viberHungShown)
+        {
+            IntPtr main = ViberLocator.FindMainWindow();
+            if (main != IntPtr.Zero && main != ViberHostControl.ViberWindow)
+            {
+                ViberLog.Write($"Viber ima nov glavni prozor (0x{main.ToInt64():X}) — ponovo ugrađujem");
+                ReembedViber();
+                return;
+            }
         }
 
         // Zaglavljen Viber: posle ~10 s „Not responding“ ponudi restart umesto mrtvog prozora.
@@ -475,6 +500,7 @@ public partial class MainWindow : Window
         {
             if (++_viberHungTicks >= 5 && !_viberHungShown)
             {
+                ViberLog.Write("Viber ne odgovara (Not responding) > 10 s");
                 _viberHungShown = true;
                 ShowViberStatus("Viber ne odgovara",
                     "Viber Desktop se zaglavio. Klikni „Pokreni ponovo“ da ga ChatZ ugasi i ponovo pokrene.",
@@ -487,6 +513,7 @@ public partial class MainWindow : Window
             if (_viberHungShown)
             {
                 // Viber se sam oporavio.
+                ViberLog.Write("Viber se oporavio");
                 _viberHungShown = false;
                 ViberPlaceholder.Visibility = Visibility.Collapsed;
                 ViberHostControl.Visibility = Visibility.Visible;
@@ -495,15 +522,74 @@ public partial class MainWindow : Window
         }
     }
 
-    /// <summary>Osvežava Viber prozor posle prikazivanja (kad WPF završi raspored).</summary>
+    /// <summary>
+    /// Kad se Viber prikaže: ako je bio sakriven duže od minuta, ili je u međuvremenu bilo
+    /// buđenje računara / otključavanje Windowsa / promena ekrana, Viber se potpuno otkači
+    /// i ponovo ugradi (kao F5). Inače se samo natera da se ponovo iscrta.
+    /// </summary>
     private void RefreshViberSoon()
     {
         if (_active != Viber || _locked || !IsVisible || WindowState == WindowState.Minimized) return;
         Dispatcher.InvokeAsync(() =>
         {
-            if (_active == Viber && !_locked && !_viberHungShown) ViberHostControl.Refresh();
+            if (_active != Viber || _locked || _viberHungShown || !_viberWasAttached) return;
+            if (_viberNeedsReembed || DateTime.Now - _viberEmbeddedAt > TimeSpan.FromMinutes(1))
+                ReembedViber();
+            else
+                ViberHostControl.Refresh();
         }, DispatcherPriority.Loaded);
     }
+
+    /// <summary>Otkači Viber i ponovo ga ugradi (isti glavni prozor ili nov, ako ga je Viber napravio).</summary>
+    private void ReembedViber()
+    {
+        IntPtr hwnd = ViberLocator.FindMainWindow();
+        if (hwnd == IntPtr.Zero) { StartViber(); return; }
+
+        ViberHostControl.Detach();
+        if (ViberHostControl.Attach(hwnd))
+        {
+            _viberEmbeddedAt = DateTime.Now;
+            _viberNeedsReembed = false;
+            ViberPlaceholder.Visibility = Visibility.Collapsed;
+            ViberHostControl.Visibility = Visibility.Visible;
+            Dispatcher.InvokeAsync(ViberHostControl.Refresh, DispatcherPriority.Loaded);
+        }
+        else
+        {
+            StartViber();
+        }
+    }
+
+    private void MarkViberForReembed(string why)
+    {
+        ViberLog.Write(why);
+        Dispatcher.InvokeAsync(async () =>
+        {
+            _viberNeedsReembed = true;
+            await Task.Delay(TimeSpan.FromSeconds(3)); // da se ekran i Viber „probude“
+            RefreshViberSoon();
+        });
+    }
+
+    private void SystemEvents_PowerModeChanged(object sender, Microsoft.Win32.PowerModeChangedEventArgs e)
+    {
+        if (e.Mode == Microsoft.Win32.PowerModes.Resume) MarkViberForReembed("Računar se probudio");
+        else if (e.Mode == Microsoft.Win32.PowerModes.Suspend) ViberLog.Write("Računar ide na spavanje");
+    }
+
+    private void SystemEvents_SessionSwitch(object sender, Microsoft.Win32.SessionSwitchEventArgs e)
+    {
+        if (e.Reason is Microsoft.Win32.SessionSwitchReason.SessionUnlock
+            or Microsoft.Win32.SessionSwitchReason.ConsoleConnect
+            or Microsoft.Win32.SessionSwitchReason.RemoteConnect)
+            MarkViberForReembed($"Windows sesija: {e.Reason}");
+        else
+            ViberLog.Write($"Windows sesija: {e.Reason}");
+    }
+
+    private void SystemEvents_DisplaySettingsChanged(object? sender, EventArgs e) =>
+        MarkViberForReembed("Promenjena podešavanja ekrana");
 
     // ===================== Tema i raspored =====================
 
@@ -653,6 +739,7 @@ public partial class MainWindow : Window
 
     private void ViberReconnect_Click(object sender, RoutedEventArgs e)
     {
+        ViberLog.Write("Korisnik: Pokreni ponovo");
         if (_viberHungShown || ViberHostControl.IsHung)
         {
             ViberHostControl.Detach();
@@ -749,6 +836,9 @@ public partial class MainWindow : Window
     protected override void OnClosed(EventArgs e)
     {
         Microsoft.Win32.SystemEvents.UserPreferenceChanged -= SystemEvents_UserPreferenceChanged;
+        Microsoft.Win32.SystemEvents.PowerModeChanged -= SystemEvents_PowerModeChanged;
+        Microsoft.Win32.SystemEvents.SessionSwitch -= SystemEvents_SessionSwitch;
+        Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= SystemEvents_DisplaySettingsChanged;
         _tray.Dispose();
         base.OnClosed(e);
         Application.Current.Shutdown();
