@@ -221,6 +221,15 @@ public static class ViberLocator
             if (!pids.Contains(pid)) return true;
             if (Native.GetWindow(hWnd, Native.GW_OWNER) != IntPtr.Zero) return true;
 
+            // Prozorčići obaveštenja i slični: tool/topmost prozori i mali prozori nisu glavni prozor.
+            long ex = Native.GetLong(hWnd, Native.GWL_EXSTYLE);
+            if ((ex & (Native.WS_EX_TOOLWINDOW | Native.WS_EX_TOPMOST | Native.WS_EX_NOACTIVATE)) != 0) return true;
+            if (!Native.IsIconic(hWnd))
+            {
+                Native.GetWindowRect(hWnd, out var wr);
+                if (wr.Right - wr.Left < 400 || wr.Bottom - wr.Top < 300) return true;
+            }
+
             string title = Native.GetTitle(hWnd);
             if (title.Length == 0) return true;
 

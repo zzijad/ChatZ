@@ -19,6 +19,9 @@ internal static class Native
     public const long WS_MAXIMIZEBOX = 0x00010000;
 
     public const long WS_EX_APPWINDOW = 0x00040000;
+    public const long WS_EX_TOOLWINDOW = 0x00000080;
+    public const long WS_EX_TOPMOST = 0x00000008;
+    public const long WS_EX_NOACTIVATE = 0x08000000;
     public const long WS_EX_WINDOWEDGE = 0x00000100;
     public const long WS_EX_CLIENTEDGE = 0x00000200;
     public const long WS_EX_DLGMODALFRAME = 0x00000001;

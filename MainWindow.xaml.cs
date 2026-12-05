@@ -42,8 +42,8 @@ public partial class MainWindow : Window
     private int _viberPollTries;
     private int _viberHungTicks;
     private bool _viberHungShown;
-    private int _viberWatchCount;
     private bool _viberNeedsReembed;
+    private DateTime _lastAutoReattach = DateTime.MinValue;
     private DateTime _viberEmbeddedAt = DateTime.MinValue;
 
     private bool _locked;
@@ -520,7 +520,20 @@ public partial class MainWindow : Window
             SetViberNew(false);
             return;
         }
-        if (!_viberWasAttached) return;
+        if (!_viberWasAttached)
+        {
+            // Viber radi (naš), a nije ugrađen — npr. posle iskakanja kao zaseban prozor:
+            // vrati ga sam, najviše jednom u 30 s.
+            if (!_viberPoll.IsEnabled && !_viberHungShown &&
+                DateTime.Now - _lastAutoReattach > TimeSpan.FromSeconds(30) &&
+                ViberLocator.IsRunning() && IsOurViber())
+            {
+                _lastAutoReattach = DateTime.Now;
+                ViberLog.Write("Viber radi, a nije ugrađen — automatski ga vraćam");
+                StartViber();
+            }
+            return;
+        }
 
         // Viber se sam izvukao iz ChatZ-a (npr. klik na njegovu tray ikonicu) — vrati ga nazad.
         if (!ViberHostControl.IsInContainer)
@@ -530,18 +543,10 @@ public partial class MainWindow : Window
             return;
         }
 
-        // Svakih ~10 s: da li je Viber napravio NOV glavni prozor? Stari tada ostaje
-        // ugrađen, a pravi interfejs je u novom (skrivenom) — izgleda kao zamrznut.
-        if (++_viberWatchCount % 5 == 0 && !_viberHungShown)
-        {
-            IntPtr main = ViberLocator.FindMainWindow();
-            if (main != IntPtr.Zero && main != ViberHostControl.ViberWindow)
-            {
-                ViberLog.Write($"Viber ima nov glavni prozor (0x{main.ToInt64():X}) — ponovo ugrađujem");
-                ReembedViber();
-                return;
-            }
-        }
+        // NAPOMENA: ovde je ranije bila provera „da li Viber ima nov glavni prozor“.
+        // Ugrađeni prozor više nije top-level, pa je ta provera kao „glavni“ nalazila
+        // prozorčić obaveštenja i zamenjivala pravi Viber njime — Viber je iskakao kao
+        // zaseban prozor. Ugrađeni prozor se menja samo kad stvarno nestane (gore).
 
         // Zaglavljen Viber: posle ~10 s „Not responding“ ponudi restart umesto mrtvog prozora.
         if (ViberHostControl.IsHung)
@@ -591,7 +596,9 @@ public partial class MainWindow : Window
     /// <summary>Otkači Viber i ponovo ga ugradi (isti glavni prozor ili nov, ako ga je Viber napravio).</summary>
     private void ReembedViber()
     {
-        IntPtr hwnd = ViberLocator.FindMainWindow();
+        // Ako je Viber prozor i dalje živ, ugrađuje se ISTI prozor (FindMainWindow ga ne vidi
+        // dok je ugrađen i mogao bi da vrati prozorčić obaveštenja).
+        IntPtr hwnd = ViberHostControl.IsAttached ? ViberHostControl.ViberWindow : ViberLocator.FindMainWindow();
         if (hwnd == IntPtr.Zero || !IsOurViber()) { StartViber(); return; }
 
         ViberHostControl.Detach();
