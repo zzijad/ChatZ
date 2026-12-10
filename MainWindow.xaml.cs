@@ -542,6 +542,7 @@ public partial class MainWindow : Window
             ViberLog.Write($"Viber ugrađen (0x{hwnd.ToInt64():X})");
             ViberPlaceholder.Visibility = Visibility.Collapsed;
             ViberHostControl.Visibility = Visibility.Visible;
+            ScheduleViberSettle(hwnd);
             return;
         }
 
@@ -649,6 +650,33 @@ public partial class MainWindow : Window
             else
                 ViberHostControl.Refresh();
         }, DispatcherPriority.Loaded);
+    }
+
+    /// <summary>
+    /// Viber prozor ugrađen odmah pošto ga je Viber napravio ponekad ostane „mrtav“
+    /// (ne crta se), a ručni F5 — otkači pa ponovo ugradi isti prozor — to reši.
+    /// Zato se to radi samo, 3 s posle svakog ugrađivanja.
+    /// </summary>
+    private void ScheduleViberSettle(IntPtr hwnd)
+    {
+        var t = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
+        t.Tick += (_, _) =>
+        {
+            t.Stop();
+            if (!_viberWasAttached || _viberHungShown || ViberHostControl.ViberWindow != hwnd || !ViberHostControl.IsAttached)
+                return;
+            ViberHostControl.Detach();
+            if (ViberHostControl.Attach(hwnd))
+            {
+                ViberLog.Write($"Viber ponovo ugrađen posle 3 s (0x{hwnd.ToInt64():X})");
+                Dispatcher.InvokeAsync(ViberHostControl.Refresh, DispatcherPriority.Loaded);
+            }
+            else
+            {
+                StartViber();
+            }
+        };
+        t.Start();
     }
 
     /// <summary>Otkači Viber i ponovo ga ugradi (isti glavni prozor ili nov, ako ga je Viber napravio).</summary>
