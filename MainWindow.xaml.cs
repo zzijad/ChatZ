@@ -40,6 +40,8 @@ public partial class MainWindow : Window
     private bool _startHidden;
     private bool _viberWasAttached;
     private int _viberPollTries;
+    private IntPtr _viberPollCandidate;
+    private int _viberPollStable;
     private int _viberHungTicks;
     private bool _viberHungShown;
     private bool _viberNeedsReembed;
@@ -71,6 +73,7 @@ public partial class MainWindow : Window
         Microsoft.Win32.SystemEvents.SessionSwitch += SystemEvents_SessionSwitch;
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged += SystemEvents_DisplaySettingsChanged;
 
+        EnsureViberEnvironment();
         RefreshAutostartUi();
         RefreshPinUi();
         if (_settings.PinEnabled) Lock();
@@ -409,7 +412,7 @@ public partial class MainWindow : Window
             "ChatZ pokreće instalirani Viber Desktop i ugrađuje njegov prozor ovde.", retry: false, browse: false);
 
         bool running = ViberLocator.IsRunning();
-        if (!running || !IsOurViber())
+        if (!running || !IsGoodViber())
         {
             string? exe = ViberLocator.FindExe(_settings.ViberPath);
             if (exe == null)
@@ -422,7 +425,7 @@ public partial class MainWindow : Window
             {
                 // Viber pokrenut sa Windowsom ili posle update-a nema naša podešavanja crtanja
                 // i u ChatZ-u bi bio zamrznut — ugasi ga i pokreni ponovo kako treba.
-                ViberLog.Write("Viber nije pokrenut iz ChatZ-a — restartujem ga sa D3D11 bez flip-a");
+                ViberLog.Write("Viber je pokrenut pre podešavanja crtanja — restartujem ga jednom");
                 ShowViberStatus("Pokrećem Viber ponovo…",
                     "Viber se restartuje da bi u ChatZ-u radio bez zamrzavanja.", retry: false, browse: false);
                 ViberLocator.Kill();
@@ -439,6 +442,8 @@ public partial class MainWindow : Window
         }
 
         _viberPollTries = 0;
+        _viberPollCandidate = IntPtr.Zero;
+        _viberPollStable = 0;
         _viberPoll.Start();
     }
 
@@ -458,32 +463,75 @@ public partial class MainWindow : Window
         psi.Environment["QT_D3D_NO_FLIP"] = "1";
 
         var p = Process.Start(psi) ?? throw new InvalidOperationException("Viber.exe se nije pokrenuo.");
-        _settings.ViberPid = p.Id;
-        try { _settings.ViberStartTicks = p.StartTime.Ticks; } catch { _settings.ViberStartTicks = 0; }
-        _settings.Save();
         ViberLog.Write($"Viber pokrenut iz ChatZ-a (PID {p.Id})");
     }
 
-    /// <summary>Da li je trenutni Viber onaj koji je ChatZ pokrenuo (sa ispravnim načinom crtanja).</summary>
-    private bool IsOurViber()
+    private static readonly (string Name, string Value)[] ViberEnv =
     {
+        ("QSG_RHI_BACKEND", "d3d11"),
+        ("QT_D3D_NO_FLIP", "1"),
+    };
+
+    /// <summary>
+    /// Podešavanja crtanja se upisuju i kao korisničke promenljive okruženja (HKCU\Environment),
+    /// pa ih dobija SVAKI Viber: pokrenut sa Windowsom, preko svog pokretača ili posle update-a.
+    /// Ranije je ChatZ prepoznavao „svoj“ Viber po PID-u, ali Viber.exe pokrene pravi proces
+    /// i ugasi se, pa je ChatZ ispravan Viber gasio i restartovao bez potrebe.
+    /// </summary>
+    private void EnsureViberEnvironment()
+    {
+        foreach (var (name, value) in ViberEnv)
+            Environment.SetEnvironmentVariable(name, value); // za procese koje ChatZ pokrene
+
+        bool missing = ViberEnv.Any(v =>
+            Environment.GetEnvironmentVariable(v.Name, EnvironmentVariableTarget.User) != v.Value);
+        if (!missing && _settings.ViberEnvSetAt != null) return;
+
+        if (_settings.ViberEnvSetAt == null || missing)
+        {
+            _settings.ViberEnvSetAt = DateTime.Now;
+            _settings.Save();
+        }
+        if (missing)
+        {
+            ViberLog.Write("Upisujem korisničke promenljive QSG_RHI_BACKEND=d3d11, QT_D3D_NO_FLIP=1");
+            // Upis šalje poruku svim prozorima (može da potraje) — van UI niti.
+            Task.Run(() =>
+            {
+                foreach (var (name, value) in ViberEnv)
+                {
+                    try { Environment.SetEnvironmentVariable(name, value, EnvironmentVariableTarget.User); }
+                    catch { }
+                }
+            });
+        }
+    }
+
+    /// <summary>
+    /// Viber ima ispravna podešavanja crtanja ako su SVI njegovi procesi pokrenuti posle
+    /// upisa promenljivih okruženja (Windows ih tada prosleđuje svakom novom Viberu).
+    /// </summary>
+    private bool IsGoodViber()
+    {
+        if (_settings.ViberEnvSetAt is not DateTime since) return false;
         foreach (var p in Process.GetProcessesByName("Viber"))
         {
-            try
-            {
-                if (p.Id == _settings.ViberPid &&
-                    (_settings.ViberStartTicks == 0 || p.StartTime.Ticks == _settings.ViberStartTicks))
-                    return true;
-            }
+            try { if (p.StartTime < since) return false; }
             catch { }
         }
-        return false;
+        return true;
     }
 
     private void ViberPoll_Tick(object? sender, EventArgs e)
     {
         _viberPollTries++;
         IntPtr hwnd = ViberLocator.FindMainWindow();
+
+        // Ugrađuje se tek prozor koji postoji ~1,5 s (3 provere zaredom). Pri pokretanju
+        // Viber prvo pokaže privremeni prozor (pokretač/učitavanje) koji odmah nestane.
+        if (hwnd != IntPtr.Zero && hwnd == _viberPollCandidate) _viberPollStable++;
+        else { _viberPollCandidate = hwnd; _viberPollStable = hwnd == IntPtr.Zero ? 0 : 1; }
+        if (_viberPollStable < 3) hwnd = IntPtr.Zero;
 
         if (hwnd != IntPtr.Zero && ViberHostControl.Attach(hwnd))
         {
@@ -515,18 +563,28 @@ public partial class MainWindow : Window
             _viberHungTicks = 0;
             _viberHungShown = false;
             ViberHostControl.Detach();
-            ShowViberStatus("Viber je zatvoren",
-                "Viber Desktop je ugašen ili se restartovao (npr. posle update-a).", retry: true, browse: false);
             SetViberNew(false);
+            if (ViberLocator.IsRunning())
+            {
+                // Viber i dalje radi — prešao je na nov prozor/proces. Odmah ga ponovo ugradi.
+                _lastAutoReattach = DateTime.Now;
+                ViberLog.Write("Viber i dalje radi — ugrađujem njegov novi prozor");
+                StartViber();
+            }
+            else
+            {
+                ShowViberStatus("Viber je zatvoren",
+                    "Viber Desktop je ugašen ili se restartovao (npr. posle update-a).", retry: true, browse: false);
+            }
             return;
         }
         if (!_viberWasAttached)
         {
-            // Viber radi (naš), a nije ugrađen — npr. posle iskakanja kao zaseban prozor:
-            // vrati ga sam, najviše jednom u 30 s.
+            // Viber radi, a nije ugrađen (npr. ugrađeni prozor je nestao jer se Viber
+            // prebacio na novi prozor/proces): vrati ga sam, najviše jednom u 10 s.
             if (!_viberPoll.IsEnabled && !_viberHungShown &&
-                DateTime.Now - _lastAutoReattach > TimeSpan.FromSeconds(30) &&
-                ViberLocator.IsRunning() && IsOurViber())
+                DateTime.Now - _lastAutoReattach > TimeSpan.FromSeconds(10) &&
+                ViberLocator.IsRunning())
             {
                 _lastAutoReattach = DateTime.Now;
                 ViberLog.Write("Viber radi, a nije ugrađen — automatski ga vraćam");
@@ -599,7 +657,7 @@ public partial class MainWindow : Window
         // Ako je Viber prozor i dalje živ, ugrađuje se ISTI prozor (FindMainWindow ga ne vidi
         // dok je ugrađen i mogao bi da vrati prozorčić obaveštenja).
         IntPtr hwnd = ViberHostControl.IsAttached ? ViberHostControl.ViberWindow : ViberLocator.FindMainWindow();
-        if (hwnd == IntPtr.Zero || !IsOurViber()) { StartViber(); return; }
+        if (hwnd == IntPtr.Zero || !IsGoodViber()) { StartViber(); return; }
 
         ViberHostControl.Detach();
         if (ViberHostControl.Attach(hwnd))

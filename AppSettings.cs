@@ -9,9 +9,8 @@ public class AppSettings
 {
     public string? ViberPath { get; set; }
 
-    /// <summary>Viber proces koji je pokrenuo ChatZ (PID + vreme pokretanja), da se zna da li ima naša podešavanja crtanja.</summary>
-    public int ViberPid { get; set; }
-    public long ViberStartTicks { get; set; }
+    /// <summary>Kad su upisane korisničke promenljive za crtanje Vibera; Viber pokrenut pre toga se restartuje jednom.</summary>
+    public DateTime? ViberEnvSetAt { get; set; }
     public string LastService { get; set; } = "wa";
 
     /// <summary>PBKDF2 heš PIN-a (Base64). null = PIN zaštita isključena.</summary>
