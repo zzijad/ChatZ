@@ -25,6 +25,9 @@ public class AppSettings
     public bool ShowHeader { get; set; } = true;
     public bool ShowFooter { get; set; } = true;
 
+    /// <summary>Auto-popravka: Viber se sam ponovo ugradi (kao F5) kad postoji rizik da se zamrznuo.</summary>
+    public bool ViberAutoFix { get; set; } = true;
+
     public bool PinEnabled => !string.IsNullOrEmpty(PinHash) && !string.IsNullOrEmpty(PinSalt);
 
     public static string DataDir { get; } =

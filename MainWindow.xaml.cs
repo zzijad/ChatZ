@@ -74,6 +74,7 @@ public partial class MainWindow : Window
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged += SystemEvents_DisplaySettingsChanged;
 
         EnsureViberEnvironment();
+        MenuViberAutoFix.IsChecked = _settings.ViberAutoFix;
         RefreshAutostartUi();
         RefreshPinUi();
         if (_settings.PinEnabled) Lock();
@@ -647,6 +648,11 @@ public partial class MainWindow : Window
             if (_active != Viber || _locked || _viberHungShown || !_viberWasAttached) return;
             if (_viberNeedsReembed)
                 ReembedViber();
+            else if (_settings.ViberAutoFix && DateTime.Now - _viberEmbeddedAt > TimeSpan.FromMinutes(1))
+            {
+                ViberLog.Write("Auto-popravka: Viber prikazan posle više od minuta — ponovo ugrađujem");
+                ReembedViber();
+            }
             else
                 ViberHostControl.Refresh();
         }, DispatcherPriority.Loaded);
@@ -659,6 +665,7 @@ public partial class MainWindow : Window
     /// </summary>
     private void ScheduleViberSettle(IntPtr hwnd)
     {
+        if (!_settings.ViberAutoFix) return;
         var t = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
         t.Tick += (_, _) =>
         {
@@ -876,6 +883,13 @@ public partial class MainWindow : Window
         ViberStatusText.Text = text;
         ViberRetryButton.Visibility = retry ? Visibility.Visible : Visibility.Collapsed;
         ViberBrowseButton.Visibility = browse ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void ViberAutoFix_Click(object sender, RoutedEventArgs e)
+    {
+        _settings.ViberAutoFix = MenuViberAutoFix.IsChecked;
+        _settings.Save();
+        ViberLog.Write($"Auto-popravka Vibera: {(_settings.ViberAutoFix ? "uključena" : "isključena")}");
     }
 
     private void ViberReconnect_Click(object sender, RoutedEventArgs e)

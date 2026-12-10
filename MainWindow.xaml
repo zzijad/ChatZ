@@ -142,6 +142,9 @@
                         <MenuItem Header="Osveži aktivni servis" InputGestureText="F5" Click="Reload_Click"/>
                         <MenuItem Header="Ponovo poveži Viber" Click="ViberReconnect_Click"/>
                         <MenuItem Header="Izaberi Viber.exe…" Click="ViberBrowse_Click"/>
+                        <MenuItem x:Name="MenuViberAutoFix" Header="Auto-popravka Vibera" IsCheckable="True"
+                                  ToolTip="Kad se vratiš na Viber posle više od minuta, posle buđenja računara ili update-a, ChatZ ga sam ponovo ugradi (kao F5)."
+                                  Click="ViberAutoFix_Click"/>
                         <Separator/>
                         <MenuItem Header="Izlaz" Click="Exit_Click"/>
                     </ContextMenu>
