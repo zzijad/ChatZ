@@ -544,6 +544,7 @@ public partial class MainWindow : Window
             ViberPlaceholder.Visibility = Visibility.Collapsed;
             ViberHostControl.Visibility = Visibility.Visible;
             ScheduleViberSettle(hwnd);
+            RepaintSoon();
             return;
         }
 
@@ -677,6 +678,7 @@ public partial class MainWindow : Window
             {
                 ViberLog.Write($"Viber ponovo ugrađen posle 3 s (0x{hwnd.ToInt64():X})");
                 Dispatcher.InvokeAsync(ViberHostControl.Refresh, DispatcherPriority.Loaded);
+                RepaintSoon();
             }
             else
             {
@@ -702,11 +704,21 @@ public partial class MainWindow : Window
             ViberPlaceholder.Visibility = Visibility.Collapsed;
             ViberHostControl.Visibility = Visibility.Visible;
             Dispatcher.InvokeAsync(ViberHostControl.Refresh, DispatcherPriority.Loaded);
+            RepaintSoon();
         }
         else
         {
             StartViber();
         }
+    }
+
+    /// <summary>Ponovo iscrtaj ceo ChatZ malo posle ugrađivanja (kad Viber stigne da se pomeri).</summary>
+    private async void RepaintSoon()
+    {
+        await Task.Delay(400);
+        ViberHostControl.RepaintHostWindow();
+        await Task.Delay(1000);
+        ViberHostControl.RepaintHostWindow();
     }
 
     private void MarkViberForReembed(string why)

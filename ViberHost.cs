@@ -87,6 +87,10 @@ public class ViberHost : HwndHost
         if (_viber == IntPtr.Zero) return;
         if (Native.IsWindow(_viber))
         {
+            // Prvo ga učini nevidljivim ODMAH (bit stila, bez čekanja na Viber), pa tek onda
+            // izvadi iz ChatZ-a. Ranije je SW_HIDE bio asinhron, pa je Viber na trenutak bio
+            // zaseban prozor u gornjem levom uglu ekrana i ostavljao otisak preko leve trake.
+            Native.SetLong(_viber, Native.GWL_STYLE, Native.GetLong(_viber, Native.GWL_STYLE) & ~Native.WS_VISIBLE);
             Native.ShowWindowAsync(_viber, Native.SW_HIDE);
             Native.SetParent(_viber, IntPtr.Zero);
             Native.SetLong(_viber, Native.GWL_STYLE, _origStyle & ~Native.WS_VISIBLE);
@@ -96,6 +100,17 @@ public class ViberHost : HwndHost
                 Native.SWP_NOACTIVATE | Native.SWP_FRAMECHANGED | Native.SWP_ASYNCWINDOWPOS);
         }
         _viber = IntPtr.Zero;
+        RepaintHostWindow();
+    }
+
+    /// <summary>Natera ceo ChatZ prozor da se ponovo iscrta (briše eventualne zaostale piksele).</summary>
+    public void RepaintHostWindow()
+    {
+        if (_container == IntPtr.Zero) return;
+        IntPtr root = Native.GetAncestor(_container, Native.GA_ROOT);
+        if (root == IntPtr.Zero) return;
+        Native.RedrawWindow(root, IntPtr.Zero, IntPtr.Zero,
+            Native.RDW_INVALIDATE | Native.RDW_ERASE | Native.RDW_FRAME | Native.RDW_ALLCHILDREN);
     }
 
     public void FocusViber()
