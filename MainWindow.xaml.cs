@@ -409,6 +409,7 @@ public partial class MainWindow : Window
     {
         _viberPoll.Stop();
         ViberHostControl.Detach();
+        _viberWasAttached = false; // namerno otkačen — nije „nestao“
         ShowViberStatus("Pokrećem Viber…",
             "ChatZ pokreće instalirani Viber Desktop i ugrađuje njegov prozor ovde.", retry: false, browse: false);
 
@@ -648,11 +649,10 @@ public partial class MainWindow : Window
         {
             if (_active != Viber || _locked || _viberHungShown || !_viberWasAttached) return;
             if (_viberNeedsReembed)
-                ReembedViber();
+                ReembedViber("posle buđenja/otključavanja/promene ekrana");
             else if (_settings.ViberAutoFix && DateTime.Now - _viberEmbeddedAt > TimeSpan.FromMinutes(1))
             {
-                ViberLog.Write("Auto-popravka: Viber prikazan posle više od minuta — ponovo ugrađujem");
-                ReembedViber();
+                ReembedViber("auto-popravka, Viber prikazan posle više od minuta");
             }
             else
                 ViberHostControl.Refresh();
@@ -689,8 +689,9 @@ public partial class MainWindow : Window
     }
 
     /// <summary>Otkači Viber i ponovo ga ugradi (isti glavni prozor ili nov, ako ga je Viber napravio).</summary>
-    private void ReembedViber()
+    private void ReembedViber(string reason = "")
     {
+        ViberLog.Write($"Ponovno ugrađivanje{(reason.Length > 0 ? ": " + reason : "")}");
         // Ako je Viber prozor i dalje živ, ugrađuje se ISTI prozor (FindMainWindow ga ne vidi
         // dok je ugrađen i mogao bi da vrati prozorčić obaveštenja).
         IntPtr hwnd = ViberHostControl.IsAttached ? ViberHostControl.ViberWindow : ViberLocator.FindMainWindow();
@@ -715,7 +716,12 @@ public partial class MainWindow : Window
     /// <summary>Ponovo iscrtaj ceo ChatZ malo posle ugrađivanja (kad Viber stigne da se pomeri).</summary>
     private async void RepaintSoon()
     {
-        await Task.Delay(400);
+        await Task.Delay(300);
+        // Prava promena veličine (ne 1 px) tera Viber da iznova napravi sliku — posle
+        // promene ekrana (monitor, AnyDesk/RustDesk) to ponekad jedino „probudi“ prikaz.
+        ViberHostControl.Nudge(24);
+        await Task.Delay(250);
+        ViberHostControl.Refresh();
         ViberHostControl.RepaintHostWindow();
         await Task.Delay(1000);
         ViberHostControl.RepaintHostWindow();

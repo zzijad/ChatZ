@@ -103,6 +103,17 @@ public class ViberHost : HwndHost
         RepaintHostWindow();
     }
 
+    /// <summary>Privremeno smanji Viber za „delta“ piksela (vraća ga Refresh/ResizeViber).</summary>
+    public void Nudge(int delta)
+    {
+        if (!IsAttached || _container == IntPtr.Zero || Native.IsHungAppWindow(_viber)) return;
+        Native.GetClientRect(_container, out var r);
+        int w = r.Right - r.Left, h = r.Bottom - r.Top;
+        if (w <= delta || h <= delta) return;
+        Native.SetWindowPos(_viber, IntPtr.Zero, 0, 0, w - delta, h - delta,
+            Native.SWP_NOZORDER | Native.SWP_NOACTIVATE | Native.SWP_ASYNCWINDOWPOS);
+    }
+
     /// <summary>Natera ceo ChatZ prozor da se ponovo iscrta (briše eventualne zaostale piksele).</summary>
     public void RepaintHostWindow()
     {
