@@ -655,7 +655,10 @@ public partial class MainWindow : Window
                 ReembedViber("auto-popravka, Viber prikazan posle više od minuta");
             }
             else
+            {
                 ViberHostControl.Refresh();
+                FocusViberIfShown();
+            }
         }, DispatcherPriority.Loaded);
     }
 
@@ -723,8 +726,22 @@ public partial class MainWindow : Window
         await Task.Delay(250);
         ViberHostControl.Refresh();
         ViberHostControl.RepaintHostWindow();
+        FocusViberIfShown();
         await Task.Delay(1000);
         ViberHostControl.RepaintHostWindow();
+        FocusViberIfShown();
+    }
+
+    /// <summary>
+    /// Posle otkačivanja/ponovnog ugrađivanja Viber ostane bez fokusa tastature: klik u polje
+    /// pokaže kursor, ali kucanje ne stiže. Zato mu ChatZ eksplicitno da fokus (isto što se
+    /// dešava pri prebacivanju taba), ali samo ako je Viber tab aktivan i ChatZ u prvom planu.
+    /// </summary>
+    private void FocusViberIfShown()
+    {
+        if (_active == Viber && !_locked && IsVisible && IsActive &&
+            WindowState != WindowState.Minimized && ViberHostControl.IsAttached)
+            ViberHostControl.FocusViber();
     }
 
     private void MarkViberForReembed(string why)
